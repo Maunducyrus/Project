@@ -1,0 +1,247 @@
+REVELA ARCHITECTURE OVERVIEW
+=============================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           USER INTERFACE LAYER                              │
+│                                                                              │
+│  ┌─────────────────┬──────────────────┬──────────────────┬──────────────┐  │
+│  │   Landing       │   Sign Up        │   Sign In        │  Dashboard   │  │
+│  │   (Marketing)   │  (Registration)  │  (Auth)          │  (Main App)  │  │
+│  └────────┬────────┴────────┬─────────┴────────┬─────────┴───────┬──────┘  │
+│           │                 │                  │                 │         │
+│  Built with: React 18 + TypeScript + Tailwind CSS                │         │
+│  Icons: Lucide React                                             │         │
+│  Routing: React Router v6                                        │         │
+└─────────────────────────────────────────────────────────────────┼──────────┘
+                                                                   │
+                    ┌──────────────────────────────────────────────┼────────┐
+                    │                                              │        │
+                    ▼                                              ▼        │
+        ┌─────────────────────────────┐              ┌──────────────────┐  │
+        │  AUTHENTICATION LAYER       │              │  STATE MGMT      │  │
+        │                             │              │                  │  │
+        │  • AuthContext              │              │  • Auth Context  │  │
+        │  • Session Management       │              │  • User Profile  │  │
+        │  • JWT Tokens               │              │  • Document List │  │
+        │  • Error Handling           │              │  • Status Tracking│  │
+        └────────────┬────────────────┘              └────────┬─────────┘  │
+                     │                                        │             │
+                     └────────────────────┬───────────────────┘             │
+                                          │                                 │
+                    ┌─────────────────────▼──────────────────────┐          │
+                    │   SUPABASE CLIENT (@supabase/supabase-js)  │          │
+                    │                                            │          │
+                    │  • Singleton instance                      │          │
+                    │  • API URL & Anonymous Key                │          │
+                    │  • Auto-authentication                    │          │
+                    └────────────┬─────────────────┬─────────────┘          │
+                                 │                 │                         │
+                ┌────────────────┼─────────────────┼──────────────────┐     │
+                │                │                 │                  │     │
+                ▼                ▼                 ▼                  ▼     │
+    ┌──────────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐│
+    │  AUTHENTICATION  │ │   DATABASE   │ │    STORAGE   │ │   FUNCTIONS  ││
+    │                  │ │              │ │              │ │              ││
+    │ • Sign Up/In     │ │ • user_       │ │ • Files      │ │ • document-  ││
+    │ • Sign Out       │ │   profiles   │ │   (MinIO)    │ │   upload     ││
+    │ • Session        │ │ • documents  │ │              │ │              ││
+    └──────────────────┘ │ • processing_│ └──────────────┘ │ • process-   ││
+                         │   jobs      │                 │   document   ││
+                         │              │                 │              ││
+                         │ Security:    │                 │ • webhook-   ││
+                         │ • RLS        │                 │   handler    ││
+                         │ • Policies   │                 └──────────────┘│
+                         └──────────────┘                                 │
+                                                                           │
+                    Supabase Platform (PostgreSQL + Auth)                  │
+                    │                                                       │
+                    ▼                                                       │
+└──────────────────────────────────────────────────────────────────────────┘
+                                 │
+        ┌────────────────────────┼────────────────────────┐
+        │                        │                        │
+        ▼                        ▼                        ▼
+   ┌─────────────┐          ┌──────────────┐        ┌────────────┐
+   │   BACKEND   │          │   SERVICES   │        │   EXTERNAL │
+   │  (FastAPI)  │          │  (Python)    │        │  INTEGRATIONS
+   │             │          │              │        │             
+   │ • API       │          │ • Document   │        │ • MinIO      
+   │ • Routes    │          │   Processor  │        │ • Redis      
+   │ • CORS      │          │              │        │ • Monitoring 
+   │ • Errors    │          │ • PII        │        │             
+   └─────────────┘          │   Detection  │        └────────────┘
+                            │              │
+                            │ • Policy     │
+                            │   Engine     │
+                            │              │
+                            │ • Content    │
+                            │   Transform  │
+                            └──────────────┘
+
+
+DATA FLOW DIAGRAM
+=================
+
+1. AUTHENTICATION FLOW:
+   User ──(signup/signin)──> Frontend Form ──> Supabase Auth
+                                                     │
+                                                     ├──> Create user_profiles
+                                                     │
+                                                     └──> Return JWT Token
+                                          
+                                            AuthContext
+                                                     │
+                                                     └──> Redirect to Dashboard
+
+2. DOCUMENT PROCESSING FLOW:
+   User ──(select file)──> Dashboard ──(upload)──> Edge Function (document-upload)
+                                                             │
+                                                             ├──> Validate file
+                                                             │
+                                                             ├──> Store in MinIO
+                                                             │
+                                                             ├──> Create documents record
+                                                             │
+                                                             └──> Trigger workflow
+                                                                      │
+                                                                      ▼
+                                                        Edge Function (process-document)
+                                                                      │
+                                                 ┌────────┬──────────┼──────────┬────────┐
+                                                 │        │          │          │        │
+                                                 ▼        ▼          ▼          ▼        ▼
+                                            Document  PII Detect  Policy    Content  Audit
+                                            Processor Svc         Engine    Transform Log
+                                                 │        │          │          │        │
+                                                 └────────┴──────────┼──────────┴────────┘
+                                                                     │
+                                                 Update processing_jobs status
+                                                 Store results
+                                                                     │
+                                                                     ▼
+                                            Dashboard refreshes ◄── Results
+                                            Display results
+
+DATABASE SCHEMA
+===============
+
+user_profiles
+  id (UUID) ────────────► References auth.users.id
+  full_name (text)
+  company_name (text)
+  role (text) ──────────► 'reviewer' or 'admin'
+  created_at, updated_at
+
+documents
+  id (UUID) ────────────► Primary key
+  user_id (UUID) ───────► Foreign key → user_profiles.id
+  file_name (text)
+  file_size (bigint)
+  status (text) ────────► 'processing' | 'completed' | 'failed'
+  created_at, updated_at
+
+processing_jobs
+  id (UUID) ────────────► Primary key
+  document_id (UUID) ───► Foreign key → documents.id
+  job_type (text) ──────► 'ingestion' | 'validation' | 'ocr' | 'pii_detection' | 'policy_engine' | 'transform'
+  status (text) ────────► 'pending' | 'running' | 'completed' | 'failed'
+  created_at
+
+
+DEPLOYMENT ARCHITECTURE
+=======================
+
+                  ┌──────────────────────────────────────┐
+                  │        END USERS / BROWSERS           │
+                  └──────────────┬───────────────────────┘
+                                 │
+                    ┌────────────┼────────────┐
+                    │            │            │
+                    ▼            ▼            ▼
+            [CDN/CloudFlare]  [DNS]    [Load Balancer]
+                    │            │            │
+                    └────────────┼────────────┘
+                                 │
+                    ┌────────────▼───────────┐
+                    │                        │
+                    ▼                        ▼
+            ┌──────────────────┐  ┌─────────────────┐
+            │  FRONTEND (SPA)  │  │  EDGE FUNCTIONS │
+            │  - React App     │  │  - Serverless   │
+            │  - Static Files  │  │  - Auto-scaling │
+            │  - (Vercel/etc)  │  │  - (Supabase)   │
+            └────────┬─────────┘  └────────┬────────┘
+                     │                     │
+                     └─────────┬───────────┘
+                               │
+                ┌──────────────┼──────────────┐
+                │              │              │
+                ▼              ▼              ▼
+         ┌──────────┐  ┌──────────────┐  ┌─────────┐
+         │ SUPABASE │  │  BACKEND     │  │ EXTERNAL│
+         │ DATABASE │  │  SERVICES    │  │ SERVICES│
+         │          │  │  (Docker)    │  │ (MinIO, │
+         │PostgreSQL│  │  (K8s/ECS)   │  │  Redis) │
+         └──────────┘  └──────────────┘  └─────────┘
+
+
+TECHNOLOGY STACK
+================
+
+Frontend:
+  - React 18 (UI framework)
+  - TypeScript (type safety)
+  - React Router v6 (routing)
+  - Tailwind CSS (styling)
+  - Lucide React (icons)
+  - Supabase JS Client (backend)
+
+Backend:
+  - Python 3.9+ (runtime)
+  - FastAPI (web framework)
+  - SQLAlchemy (ORM)
+  - PyPDF2 (PDF processing)
+  - spaCy (NLP)
+  - Redis (caching)
+  - MinIO (storage)
+
+Infrastructure:
+  - Supabase (PostgreSQL + Auth)
+  - Edge Functions (Deno runtime)
+  - Docker (containerization)
+  - Kubernetes/ECS (orchestration)
+  - Vercel/Netlify (frontend hosting)
+
+Monitoring:
+  - Prometheus (metrics)
+  - Grafana (dashboards)
+  - Loki (logging)
+
+
+SECURITY LAYERS
+===============
+
+┌─────────────────────────────────────────────────────────┐
+│ HTTPS / TLS                                             │
+│ (Encryption in transit)                                 │
+└────────────────┬────────────────────────────────────────┘
+                 │
+┌────────────────▼────────────────────────────────────────┐
+│ CORS / CSRF Protection                                  │
+│ (Origin validation)                                     │
+└────────────────┬────────────────────────────────────────┘
+                 │
+┌────────────────▼────────────────────────────────────────┐
+│ JWT Authentication                                      │
+│ (Session management)                                    │
+└────────────────┬────────────────────────────────────────┘
+                 │
+┌────────────────▼────────────────────────────────────────┐
+│ Row-Level Security (RLS)                                │
+│ (Data isolation)                                        │
+└────────────────┬────────────────────────────────────────┘
+                 │
+┌────────────────▼────────────────────────────────────────┐
+│ Encryption at Rest                                      │
+│ (Database encryption)                                   │
+└─────────────────────────────────────────────────────────┘
